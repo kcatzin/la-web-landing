@@ -1,0 +1,56 @@
+@import 'tailwindcss';
+
+/* Colores personalizados para Tailwind CSS v4 */
+@theme {
+	--color-landora-primary: #006847;
+	--color-landora-secondary: #003f2a;
+	--color-landora-accent: #74de78;
+	--color-landora-accent-hover: #43b146;
+	--color-landora-white: #ffffff;
+	--color-landora-white-hover: #f0f0f0;
+	--color-landora-black: #000000;
+	--color-landora-black-hover: #1a1a1a;
+}
+
+@layer base {
+	body {
+		@apply bg-gray-100 text-white;
+		font-family: 'Inter', sans-serif;
+		font-optical-sizing: auto;
+		font-style: normal;
+	}
+
+	.card {
+		@apply border-gray-200 rounded-xl shadow-lg hover:shadow-xl transform hover:-translate-y-2 transition-all duration-500 border bg-white;
+	}
+
+	.card-static {
+		@apply border-gray-200 rounded-xl shadow-lg border bg-white;
+	}
+
+	/* Google Maps container styles */
+	.map-container {
+		width: 100%;
+		position: relative;
+		min-height: 300px;
+		height: 400px; /* Altura por defecto */
+	}
+
+	.map-container.small {
+		height: 250px;
+	}
+
+	.map-container.large {
+		height: 500px;
+	}
+
+	.map-container.full-height {
+		height: 100vh;
+	}
+
+	/* Asegurar que el contenedor del mapa tenga dimensiones definidas */
+	.map-container > div {
+		width: 100%;
+		height: 100%;
+	}
+}

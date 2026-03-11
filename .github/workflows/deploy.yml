@@ -1,0 +1,195 @@
+name: Deploy Landora website
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+env:
+  NODE_VERSION: '20'
+  PROJECT_PATH: '/home/vue-user/landora.mx'
+  PRODUCTION_PATH: '/var/www/landora.mx'
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 🏁 Checkout repository
+        uses: actions/checkout@v4
+
+      - name: 📦 Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+
+      - name: 📥 Install dependencies
+        run: npm ci
+
+      - name: 🧪 Run tests (optional)
+        run: |
+          # Descomenta si tienes tests
+          # npm run test:unit
+          echo "✅ Tests would run here"
+
+      - name: 🏗️ Build project
+        run: |
+          echo "⏱️ Iniciando build en: $(date)"
+          npm run build || npx vite build
+          echo "✅ Build completado en: $(date)"
+
+      - name: 📋 Verify build output
+        run: |
+          if [ ! -f "dist/index.html" ]; then
+            echo "❌ Build failed - index.html not found"
+            exit 1
+          fi
+          
+          echo "📊 Información del build:"
+          echo "   - Archivos generados: $(find dist -type f | wc -l)"
+          echo "   - Tamaño total: $(du -sh dist | cut -f1)"
+          echo "   - Archivo principal:"
+          ls -lh dist/index.html
+
+      - name: 🚀 Deploy to server
+        uses: appleboy/ssh-action@v1.0.0
+        with:
+          host: ${{ secrets.DROPLET_IP }}
+          username: ${{ secrets.DROPLET_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          timeout: 180s
+          script: |
+            set -e
+            
+            echo "🚀 Deploy completo de Landora website"
+            echo "========================================"
+            
+            # Configurar Git
+            git config --global --add safe.directory ${{ env.PROJECT_PATH }}
+            git config --global user.name "GitHub Actions"
+            git config --global user.email "actions@github.com"
+            
+            echo "📍 Directorio: ${{ env.PROJECT_PATH }}"
+            cd ${{ env.PROJECT_PATH }}
+            
+            echo "🌿 Rama actual: $(git branch --show-current)"
+            
+            echo "🔄 Actualizando código desde GitHub..."
+            # Limpiar permisos primero
+            sudo chown -R vue-user:vue-user .
+            
+            # Actualizar desde remoto
+            git fetch origin main
+            echo "📥 Últimos commits:"
+            git log --oneline -3 origin/main
+            
+            # Reset completo al estado remoto
+            git reset --hard origin/main
+            git clean -fd
+            
+            echo "📦 Instalando/actualizando dependencias..."
+            npm ci
+            
+            echo "🏗️ Construyendo proyecto..."
+            echo "⏱️ Iniciando build en: $(date)"
+            npx vite build
+            echo "✅ Build completado en: $(date)"
+            
+            echo "📊 Información del build:"
+            if [ -d "dist" ]; then
+              echo "   - Archivos generados: $(find dist -type f | wc -l)"
+              echo "   - Tamaño total: $(du -sh dist | cut -f1)"
+              echo "   - Archivo principal: $(ls -lh dist/index.html)"
+            else
+              echo "❌ Error: Directorio dist no fue creado"
+              exit 1
+            fi
+            
+            echo "📁 Preparando directorio de producción..."
+            if [ ! -d "${{ env.PRODUCTION_PATH }}" ]; then
+              echo "   Creando ${{ env.PRODUCTION_PATH }}..."
+              sudo mkdir -p ${{ env.PRODUCTION_PATH }}
+            fi
+            
+            echo "💾 Creando backup de la versión actual..."
+            sudo mkdir -p /var/backups/landora.mx
+            sudo rm -rf /var/backups/landora.mx/previous || true
+            if [ -d "${{ env.PRODUCTION_PATH }}" ] && [ "$(ls -A ${{ env.PRODUCTION_PATH }} 2>/dev/null)" ]; then
+              sudo cp -r ${{ env.PRODUCTION_PATH }} /var/backups/landora.mx/previous
+              echo "   ✅ Backup creado en /var/backups/landora.mx/previous"
+            fi
+            
+            echo "📁 Desplegando nueva versión..."
+            sudo rm -rf ${{ env.PRODUCTION_PATH }}/*
+            sudo cp -r dist/* ${{ env.PRODUCTION_PATH }}/
+            
+            echo "🔐 Configurando permisos..."
+            sudo chown -R www-data:www-data ${{ env.PRODUCTION_PATH }}
+            sudo find ${{ env.PRODUCTION_PATH }} -type f -exec chmod 644 {} \;
+            sudo find ${{ env.PRODUCTION_PATH }} -type d -exec chmod 755 {} \;
+            
+            echo "🔄 Verificando y recargando Nginx..."
+            if sudo nginx -t; then
+              sudo systemctl reload nginx
+              echo "   ✅ Nginx recargado exitosamente"
+            else
+              echo "   ❌ Error en configuración de Nginx"
+              exit 1
+            fi
+            
+            echo "🔍 Verificación post-deploy..."
+            echo "   - Archivos en producción: $(sudo find ${{ env.PRODUCTION_PATH }} -type f | wc -l)"
+            echo "   - Permisos index.html: $(sudo ls -la ${{ env.PRODUCTION_PATH }}/index.html)"
+            
+            echo ""
+            echo "🎉 DEPLOY COMPLETADO EXITOSAMENTE"
+            echo "==============================="
+            echo "🕒 Completado en: $(date)"
+
+      - name: 🏥 Health check
+        run: |
+          echo "🔍 Verificando que el sitio responde..."
+          sleep 15
+          
+          # Intentar varios endpoints
+          ENDPOINTS=(
+            "https://landora.mx"
+          )
+          
+          SUCCESS=false
+          for endpoint in "${ENDPOINTS[@]}"; do
+            echo "🌐 Probando: $endpoint"
+            if curl -f -s -o /dev/null "$endpoint"; then
+              echo "   ✅ Responde correctamente"
+              SUCCESS=true
+              break
+            else
+              echo "   ⚠️ No responde"
+            fi
+          done
+          
+          if [ "$SUCCESS" = true ]; then
+            echo "✅ Health check exitoso"
+          else
+            echo "⚠️ Warning: Ningún endpoint responde"
+          fi
+
+      - name: 📢 Deploy notification
+        if: always()
+        run: |
+          if [ "${{ job.status }}" == "success" ]; then
+            echo "🎉 DEPLOY EXITOSO PARA LAS VILLAS TELCHAC"
+            echo "========================================"
+            echo "🌐 Sitio disponible en:"
+            echo "   - https://landora.mx"
+            echo "📊 Deploy completado en: $(date)"
+            echo "🔄 Próximo deploy: automático en push a main"
+            echo "🛠️ Rollback disponible: ejecutar rollback.sh en servidor"
+          else
+            echo "❌ DEPLOY FALLÓ"
+            echo "=============="
+            echo "🔍 Revisar logs anteriores para detalles"
+            echo "🛠️ Rollback disponible si es necesario"
+            echo "📞 Contactar administrador si persiste el problema"
+          fi
